@@ -280,9 +280,21 @@ async function unlock(code) {
     try { raw = await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(s.i)}, kek, unb64(s.k)); } catch (e) { continue; }
     const dk = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
     const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(box.iv)}, dk, unb64(box.ct));
-    return JSON.parse(new TextDecoder().decode(pt));
+    const d = JSON.parse(new TextDecoder().decode(pt));
+    d._dk = dk; return d;
   }
   return null;
+}
+// 사진은 img/N.bin 으로 나뉘어 있어 화면을 먼저 띄운 뒤 차례로 불러온다
+async function loadImgParts(d) {
+  for (const p of (d.img_parts || [])) {
+    try {
+      const r = await fetch(p.f, {cache: 'no-cache'}); if (!r.ok) continue;
+      const pt = await crypto.subtle.decrypt({name: 'AES-GCM', iv: unb64(p.iv)}, d._dk, await r.arrayBuffer());
+      JSON.parse(new TextDecoder().decode(pt)).forEach((x) => { if (x.img) S.img.set(String(x.item_no), x.img); if (x.approx) S.approx.add(String(x.item_no)); if (x.src === 'web') S.web.add(String(x.item_no)); });
+      const pk = $('picks'), sl = pk ? pk.scrollLeft : 0; buildPicks(); if (pk) pk.scrollLeft = sl; render();
+    } catch (e) { console.warn('사진 불러오기 실패', p.f, e); }
+  }
 }
 const ls = {
   get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -297,6 +309,7 @@ async function tryCode(code, remember) {
     if (remember) ls.set('sb-yc-code', code.trim());
     start(d);
     document.body.classList.remove('locked');
+    loadImgParts(d);
   } catch (e) { msg.textContent = e.message || '오류가 났어요.'; }
   finally { btn.disabled = false; }
 }

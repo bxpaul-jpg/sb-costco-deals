@@ -23,6 +23,22 @@ b64 = lambda b: base64.b64encode(b).decode()
 def kek(code, salt):
     return PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=ITER).derive(code.strip().encode())
 
+PART = 15_000_000  # 사진 파일 하나당 약 15MB
+
+def shrink(data_url, px=320, q=68):
+    """사진을 320px·JPEG q68 로 줄인다 (원본 images.json 은 그대로)."""
+    try:
+        import io
+        from PIL import Image
+        raw = base64.b64decode(data_url.split(',', 1)[1])
+        im = Image.open(io.BytesIO(raw)).convert('RGB')
+        if max(im.size) > px: im.thumbnail((px, px))
+        buf = io.BytesIO(); im.save(buf, 'JPEG', quality=q, optimize=True)
+        small = 'data:image/jpeg;base64,' + b64(buf.getvalue())
+        return small if len(small) < len(data_url) else data_url
+    except Exception:
+        return data_url
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--private', required=True)
@@ -38,11 +54,31 @@ def main():
     codes = [p['code'] for p in access if p.get('code', '').strip()]
     if not codes: sys.exit('access.json 에 코드가 없습니다')
     if len(set(c.strip() for c in codes)) != len(codes): sys.exit('같은 코드가 두 번 있습니다')
-    payload = json.dumps({'deals': deals.get('rows', deals), 'images': images.get('rows', images),
+    dk = AESGCM.generate_key(bit_length=256)
+    img_rows = images.get('rows', images)
+    # 사진은 본 파일에서 빼서 docs/img/N.bin 으로 나눠 암호화 (GitHub 파일 크기 한도 대비)
+    img_dir = os.path.join(os.path.dirname(a.out), 'img'); os.makedirs(img_dir, exist_ok=True)
+    for f in os.listdir(img_dir):
+        if f.endswith('.bin'): os.remove(os.path.join(img_dir, f))
+    latest = max((d.get('video_date', '') for d in deals.get('rows', deals)), default='')
+    hot = {str(d['item_no']) for d in deals.get('rows', deals) if d.get('video_date') == latest}
+    img_rows = sorted(img_rows, key=lambda r: str(r.get('item_no')) not in hot)
+    img_rows = [dict(r, img=shrink(r['img'])) if r.get('img') else r for r in img_rows]
+    parts, cur, size = [], [], 0
+    for r in img_rows:
+        cur.append(r); size += len(r.get('img', ''))
+        if size >= PART: parts.append(cur); cur, size = [], 0
+    if cur: parts.append(cur)
+    img_parts = []
+    for n, part in enumerate(parts):
+        piv = os.urandom(12)
+        blob = AESGCM(dk).encrypt(piv, json.dumps(part, ensure_ascii=False, separators=(',', ':')).encode(), None)
+        open(os.path.join(img_dir, f'{n}.bin'), 'wb').write(blob)
+        img_parts.append({'f': f'img/{n}.bin', 'iv': b64(piv)})
+    payload = json.dumps({'deals': deals.get('rows', deals), 'images': [], 'img_parts': img_parts,
                           'purchases': purchases.get('rows', purchases), 'catalog': catalog.get('rows', catalog), 'mall': mall,
                           'built_at': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')},
                          ensure_ascii=False, separators=(',', ':')).encode()
-    dk = AESGCM.generate_key(bit_length=256)
     iv = os.urandom(12)
     ct = AESGCM(dk).encrypt(iv, payload, None)
     slots = []
@@ -53,7 +89,7 @@ def main():
     import random; random.shuffle(slots)
     out = {'v': 1, 'iter': ITER, 'slots': slots, 'iv': b64(iv), 'ct': b64(ct)}
     json.dump(out, open(a.out, 'w'), separators=(',', ':'))
-    print(f'완료: 상품 {len(out and json.loads(payload)["deals"])}행, 사진 {len(json.loads(payload)["images"])}개, 접속 코드 {len(slots)}개 → {os.path.normpath(a.out)}')
+    print(f'완료: 상품 {len(json.loads(payload)["deals"])}행, 사진 {len(img_rows)}개({len(img_parts)}개 파일), 접속 코드 {len(slots)}개 → {os.path.normpath(a.out)}')
 
 if __name__ == '__main__':
     main()
