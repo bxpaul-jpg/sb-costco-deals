@@ -124,6 +124,7 @@ h2 small{font-size:13px;font-weight:500;color:var(--ink-3);letter-spacing:0}
 .card .pr s{font-size:12px;color:var(--ink-3)}
 .card .ft{margin-top:auto;padding-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tag{font-size:11.5px;font-weight:600;border-radius:7px;padding:2px 7px;background:var(--surface-2);color:var(--ink-2)}
+.tag.on{background:#e3f4ea;color:#167a3e}
 .tag.hot{background:var(--sb-soft);color:var(--sb)}
 .tag.again{background:#e8f0ff;color:#2457c5}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .tag.again{background:#1b2740;color:#8fb2ff}}
@@ -457,13 +458,23 @@ function filtered() {
   }[S.sort];
   return r.sort(by);
 }
+function mallNow(d) {
+  if (d.catalog) return null;
+  const h = S.mall.get(String(d.item_no)); if (!h || !h.length) return null;
+  const x = h[h.length - 1]; if (!x.p || dDays(x.d) < -3) return null;
+  return x;
+}
+function mallTag(d) {
+  const m = mallNow(d); if (!m || !d.sale || m.p >= d.sale) return '';
+  return `<span class="tag on">온라인 ${won(d.sale - m.p)}원 더 쌈</span>`;
+}
 function cardHTML(d) {
   return `<div class="card" data-key="${esc(d.key)}" role="button" tabindex="0">
     <div style="position:relative">${photo(d)}${offBadge(d)}${heartBtn(d)}</div>
     <div class="bd"><div class="nm">${esc(d.name)}</div><div class="sp">${esc(d.spec)}</div>
       <div class="pr"><b class="num">${won(d.sale)}원</b>${d.regular ? `<s class="num">${won(d.regular)}</s>` : d.basis ? `<span class="unit">${esc(d.basis)}</span>` : ''}</div>
       ${d.buy ? `<div class="ours"><i>우리 매입</i> <b class="num">${won(d.buy.last_eff)}원</b> <i>${md(d.buy.last_date)}</i></div>` : ''}
-      <div class="ft">${buyTag(d)}${endTag(d)}${d.times > 1 ? `<span class="tag again">${d.times}회째</span>` : ''}${S.view !== 'now' && d.onNow ? '<span class="tag hot">이번 주 행사</span>' : ''}</div>${d.times > 1 && d.best < d.sale ? `<div class="sp">역대 최저 ${won(d.best)}원</div>` : ''}</div></div>`;
+      <div class="ft">${buyTag(d)}${mallTag(d)}${endTag(d)}${d.times > 1 ? `<span class="tag again">${d.times}회째</span>` : ''}${S.view !== 'now' && d.onNow ? '<span class="tag hot">이번 주 행사</span>' : ''}</div>${d.times > 1 && d.best < d.sale ? `<div class="sp">역대 최저 ${won(d.best)}원</div>` : ''}</div></div>`;
 }
 function render() {
   S.list = filtered(); S.shown = 0;
@@ -539,6 +550,7 @@ function openSheet(key) {
           ${d.discount ? `<div class="row"><dt>할인</dt><dd style="color:var(--sb)">-${won(d.discount)}원${d.rate != null ? ` (${(d.rate * 100).toFixed(1)}%)` : ''}</dd></div>` : ''}
           <div class="row big"><dt>${d.offline ? '최근 매입가' : d.new_item || d.catalog ? '판매가' : '행사가'}</dt><dd>${won(d.sale)}원</dd></div>
           ${d.basis ? `<div class="row"><dt>기준</dt><dd>${esc(d.basis)}</dd></div>` : ''}
+          ${mallNow(d) ? `<div class="row"><dt>코스트코몰 (${md(mallNow(d).d)})</dt><dd style="color:${mallNow(d).p < d.sale ? '#167a3e' : 'inherit'}">${won(mallNow(d).p)}원${mallNow(d).p < d.sale ? ' (더 쌈)' : ''}</dd></div>` : ''}
         </dl>
         ${d.end ? `<div class="period">${d.onNow ? '' : md(d.video_date) + ' 영상 · '}행사 기간 ${d.start ? md(d.start) : ''} ~ ${md(d.end)} · ${left < 0 ? '종료' : left === 0 ? '오늘 마감' : left + '일 남음'}
           <div class="track"><i style="width:${(passed * 100).toFixed(0)}%"></i></div></div>` : (d.catalog ? `<div class="period">${d.offline ? '매장 전용 상품(온라인몰 가격 없음) · 표시 가격은 우리 최근 매입가' : '코스트코 온라인몰 판매가 · 유리카트 행사 기록 없음'}</div>` : `<div class="period">${md(d.video_date)} 영상${d.new_item ? ' · 신상(할인 없음)' : ''}</div>`)}
